@@ -274,18 +274,9 @@ impl rapier3d::pipeline::DebugRenderBackend for DebugPhysicsRender {
             color[0] as f64,
             color[1] as f64 * 100.0,
             color[2] as f64 * 100.0,
-            None,
-        );
-        let rgb = colorsys::Rgb::from(&hsl);
-        let color = [
-            rgb.red(),
-            rgb.green(),
-            rgb.blue(),
-            color[3].clamp(0.0, 1.0) as f64 * 255.0,
-        ]
-        .iter()
-        .rev()
-        .fold(0u32, |u, &c| (u << 8) | c as u32);
+        )
+        .with_alpha(color[3] as f64);
+        let color = u32::from_le_bytes(colorsys::Rgb::from(hsl).to_u8_alpha());
         self.lines.push(blade_render::DebugLine {
             a: blade_render::DebugPoint {
                 pos: a.to_array(),

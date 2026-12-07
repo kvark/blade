@@ -17,7 +17,7 @@ blade-particle = { workspace = true }
 blade-render = { workspace = true }
 base64 = { workspace = true }
 choir = { workspace = true }
-colorsys = "0.6"
+colorsys = "1.2"
 egui = { workspace = true }
 glam = { workspace = true }
 gltf = { workspace = true }
