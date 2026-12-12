@@ -861,7 +861,15 @@ impl crate::traits::CommandDevice for Context {
         let start = time::Instant::now();
         loop {
             match sp.cmd_buf.status() {
-                metal::MTLCommandBufferStatus::Completed => return Ok(true),
+                metal::MTLCommandBufferStatus::Completed => {
+                    // The status can read `Completed` before Metal is done
+                    // with the command buffer: API validation, which iOS
+                    // turns on for development builds, still tracks the
+                    // resources it used, and aborts if one is destroyed now.
+                    // The GPU work is over, so this wait is short.
+                    sp.cmd_buf.waitUntilCompleted();
+                    return Ok(true);
+                }
                 metal::MTLCommandBufferStatus::Error => return Err(crate::DeviceError::DeviceLost),
                 _ => {}
             }
