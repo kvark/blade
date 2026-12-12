@@ -360,9 +360,10 @@ impl super::Context {
                 (crate::TextureFormat::Bgra8Unorm, crate::ColorSpace::Linear) => {
                     vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT
                 }
-                (crate::TextureFormat::Bgra8UnormSrgb, crate::ColorSpace::Linear) => {
-                    vk::ColorSpaceKHR::default()
-                }
+                (
+                    crate::TextureFormat::Bgra8UnormSrgb | crate::TextureFormat::Rgba8UnormSrgb,
+                    crate::ColorSpace::Linear,
+                ) => vk::ColorSpaceKHR::default(),
                 _ => panic!(
                     "Unexpected format {:?} under color space {:?}",
                     format, config.color_space
@@ -387,17 +388,24 @@ impl super::Context {
                         format: vk::Format::B8G8R8A8_UNORM,
                         color_space: vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT,
                     };
+                    let bgra = vk::SurfaceFormatKHR {
+                        format: vk::Format::B8G8R8A8_SRGB,
+                        color_space: vk::ColorSpaceKHR::default(),
+                    };
+                    let rgba = vk::SurfaceFormatKHR {
+                        format: vk::Format::R8G8B8A8_SRGB,
+                        color_space: vk::ColorSpaceKHR::default(),
+                    };
                     if supported_formats.contains(&surface_format) {
                         log::info!("Using linear SRGB color space");
                         (crate::TextureFormat::Bgra8Unorm, surface_format)
+                    } else if !supported_formats.contains(&bgra)
+                        && supported_formats.contains(&rgba)
+                    {
+                        // Android's surfaces are RGBA: most offer no BGRA format.
+                        (crate::TextureFormat::Rgba8UnormSrgb, rgba)
                     } else {
-                        (
-                            crate::TextureFormat::Bgra8UnormSrgb,
-                            vk::SurfaceFormatKHR {
-                                format: vk::Format::B8G8R8A8_SRGB,
-                                color_space: vk::ColorSpaceKHR::default(),
-                            },
-                        )
+                        (crate::TextureFormat::Bgra8UnormSrgb, bgra)
                     }
                 }
                 crate::ColorSpace::Srgb => {
