@@ -121,6 +121,7 @@ libloading = { version = "0.8" }
 wasm-bindgen = "0.2.83"
 web-sys = { workspace = true, features = [
     "HtmlCanvasElement",
+    "ImageBitmap",
     "WebGl2RenderingContext",
 ] }
 js-sys = "0.3.60"

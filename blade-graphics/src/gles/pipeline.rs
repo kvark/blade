@@ -17,7 +17,59 @@ fn conflate<T: PartialEq>(iter: impl Iterator<Item = T> + Clone) -> Box<[T]> {
     }
 }
 
+/// WebGL2 links uniform blocks by name. Naga gives each entry point a different
+/// generated block name for the same global, so make that name stable across stages.
+fn unify_uniform_block_names(
+    source: &mut String,
+    reflection: &mut glsl::ReflectionInfo,
+    module: &naga::Module,
+) {
+    for (&handle, glsl_name) in reflection.uniforms.iter_mut() {
+        let Some(ref var_name) = module.global_variables[handle].name else {
+            continue;
+        };
+        let block_name = format!("{}_block", var_name.trim_end_matches('_'));
+        if glsl_name.as_str() != block_name {
+            *source = source.replacen(glsl_name.as_str(), &block_name, 1);
+            *glsl_name = block_name;
+        }
+    }
+}
+
+pub(super) type PipelineBindings =
+    Box<dyn FnOnce(&glow::Context, &mut super::PipelineInner) + Send + Sync>;
+
 impl super::Context {
+    #[cfg(target_arch = "wasm32")]
+    pub fn supports_parallel_shader_compile(&self) -> bool {
+        self.lock()
+            .supported_extensions()
+            .contains("KHR_parallel_shader_compile")
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn create_render_pipeline_deferred(
+        &self,
+        desc: crate::RenderPipelineDesc,
+    ) -> super::RenderPipeline {
+        self.build_render_pipeline(desc, self.supports_parallel_shader_compile())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll_render_pipeline(&self, pipeline: &mut super::RenderPipeline) -> bool {
+        if pipeline.finish.is_none() {
+            return true;
+        }
+        let gl = self.lock();
+        if !unsafe { gl.get_program_completion_status(pipeline.inner.program) } {
+            return false;
+        }
+        if let Some(finish) = pipeline.finish.take() {
+            finish(&gl, &mut pipeline.inner);
+        }
+        true
+    }
+
     unsafe fn create_pipeline(
         &self,
         shaders: &[crate::ShaderFunction],
@@ -25,7 +77,8 @@ impl super::Context {
         vertex_fetch_states: &[crate::VertexFetchState],
         name: &str,
         extra_flags: glsl::WriterFlags,
-    ) -> super::PipelineInner {
+        defer: bool,
+    ) -> (super::PipelineInner, Option<PipelineBindings>) {
         unsafe {
             let gl = self.lock();
             let force_explicit_bindings = self
@@ -174,7 +227,10 @@ impl super::Context {
                     Default::default(),
                 )
                 .unwrap();
-                let reflection = writer.write().unwrap();
+                let mut reflection = writer.write().unwrap();
+                if !force_explicit_bindings {
+                    unify_uniform_block_names(&mut source, &mut reflection, &module);
+                }
 
                 log::debug!(
                     "Naga generated shader for entry point '{}' and stage {:?}\n{}",
@@ -193,9 +249,9 @@ impl super::Context {
                 gl.shader_source(shader, &source);
                 gl.compile_shader(shader);
 
-                let compiled_ok = gl.get_shader_compile_status(shader);
-                let msg = gl.get_shader_info_log(shader);
-                assert!(compiled_ok, "Compile: {}", msg);
+                if !defer && !gl.get_shader_compile_status(shader) {
+                    panic!("Compile: {}", gl.get_shader_info_log(shader));
+                }
 
                 gl.attach_shader(program, shader);
                 baked_shaders.push((shader, reflection));
@@ -204,156 +260,165 @@ impl super::Context {
             gl.link_program(program);
             log::info!("\tLinked program {:?}", program);
 
-            let linked_ok = gl.get_program_link_status(program);
-            let msg = gl.get_program_info_log(program);
-            assert!(linked_ok, "Link: {}", msg);
-            gl.use_program(Some(program));
-
+            let mut reflected = Vec::new();
             if !force_explicit_bindings {
-                let force_uniform_block_assignment = true;
-                let mut variables_to_bind = Vec::new();
-                let mut texture_slots = std::collections::HashMap::new();
-                let mut next_texture_slot = 0i32;
-                for (sf, baked_shader) in shaders.iter().zip(baked_shaders.iter()) {
-                    let reflection = &baked_shader.1;
-                    for (glsl_name, mapping) in reflection.texture_mapping.iter() {
-                        variables_to_bind.push((glsl_name, mapping.texture));
+                for (sf, (_, reflection)) in shaders.iter().zip(&baked_shaders) {
+                    let mut variables = Vec::new();
+                    for (name, mapping) in &reflection.texture_mapping {
+                        variables.push((name, mapping.texture));
                         if let Some(handle) = mapping.sampler {
-                            variables_to_bind.push((glsl_name, handle));
+                            variables.push((name, handle));
                         }
                     }
-                    for (&handle, glsl_name) in reflection.uniforms.iter() {
-                        variables_to_bind.push((glsl_name, handle));
-                    }
-
-                    for (glsl_name, var_handle) in variables_to_bind.drain(..) {
-                        let var = &sf.shader.module.global_variables[var_handle];
-                        let var_name = var.name.as_ref().unwrap().as_str();
-                        let (group_index, binding_index) = group_layouts
+                    variables.extend(
+                        reflection
+                            .uniforms
+                            .iter()
+                            .map(|(&handle, name)| (name, handle)),
+                    );
+                    for (name, handle) in variables {
+                        let module = &sf.shader.module;
+                        let var = &module.global_variables[handle];
+                        let var_name = var.name.as_deref().unwrap();
+                        let (group, binding, kind) = group_layouts
                             .iter()
                             .enumerate()
-                            .find_map(|(group_index, layout)| {
-                                layout
-                                    .bindings
-                                    .iter()
-                                    .position(|&(name, _)| name == var_name)
-                                    .map(|binding_index| (group_index, binding_index))
+                            .find_map(|(group, layout)| {
+                                layout.bindings.iter().enumerate().find_map(
+                                    |(binding, &(name, kind))| {
+                                        (name == var_name).then_some((group, binding, kind))
+                                    },
+                                )
                             })
                             .unwrap_or_else(|| {
-                                panic!("Shader variable {} is not found in the bindings", var_name)
+                                panic!("Shader variable {var_name} is not found in the bindings")
                             });
+                        reflected.push((
+                            name.clone(),
+                            module.types[var.ty].name.clone(),
+                            group,
+                            binding,
+                            kind,
+                        ));
+                    }
+                }
+            }
+            // Attached shaders remain alive in GL until their program is deleted.
+            for (shader, _) in baked_shaders {
+                gl.delete_shader(shader);
+            }
+            let finish: PipelineBindings = Box::new(move |gl, inner| {
+                let program = inner.program;
+                if !gl.get_program_link_status(program) {
+                    panic!("Link: {}", gl.get_program_info_log(program));
+                }
+                if reflected.is_empty() {
+                    return;
+                }
+                gl.use_program(Some(program));
+                let mut texture_slots = std::collections::HashMap::new();
+                let mut next_texture_slot = 0i32;
+                for (name, type_name, group, binding, kind) in reflected {
+                    let glsl_name = name.as_str();
+                    let targets = &mut inner.group_mappings[group].targets[binding];
+                    match kind {
+                        crate::ShaderBinding::Texture | crate::ShaderBinding::Sampler => {
+                            if let Some(ref location) = gl.get_uniform_location(program, glsl_name)
+                            {
+                                // GLES texture units are global; Naga may list the same
+                                // GLSL sampler name for both the texture and sampler binding.
+                                let slot = *texture_slots
+                                    .entry(glsl_name.to_string())
+                                    .or_insert_with(|| {
+                                        let s = next_texture_slot;
+                                        gl.uniform_1_i32(Some(location), s);
+                                        next_texture_slot += 1;
+                                        s
+                                    });
+                                targets.push(slot as u32);
+                            }
+                        }
+                        crate::ShaderBinding::Buffer => {
+                            if let Some(index) =
+                                gl.get_shader_storage_block_index(program, glsl_name)
+                            {
+                                let params = gl.get_program_resource_i32(
+                                    program,
+                                    glow::SHADER_STORAGE_BLOCK,
+                                    index,
+                                    &[glow::BUFFER_BINDING],
+                                );
+                                targets.push(params[0] as u32);
+                            }
+                        }
+                        crate::ShaderBinding::TextureArray { .. }
+                        | crate::ShaderBinding::BufferArray { .. }
+                        | crate::ShaderBinding::AccelerationStructure
+                        | crate::ShaderBinding::AccelerationStructureArray { .. } => {
+                            unimplemented!()
+                        }
+                        crate::ShaderBinding::Plain { size } => {
+                            // Naga reflection name first, then the WGSL struct type name.
+                            let mut index_opt = gl.get_uniform_block_index(program, glsl_name);
+                            if index_opt.is_none() {
+                                if let Some(ref type_name) = type_name {
+                                    index_opt = gl.get_uniform_block_index(program, type_name);
+                                }
+                            }
 
-                        let targets = &mut group_mappings[group_index].targets[binding_index];
-                        match group_layouts[group_index].bindings[binding_index].1 {
-                            crate::ShaderBinding::Texture | crate::ShaderBinding::Sampler => {
-                                if let Some(ref location) =
-                                    gl.get_uniform_location(program, glsl_name)
-                                {
-                                    // GLES texture units are global; Naga may list the same
-                                    // GLSL sampler name for both the texture and sampler binding.
-                                    let slot = *texture_slots
-                                        .entry(glsl_name.to_string())
-                                        .or_insert_with(|| {
-                                            let s = next_texture_slot;
-                                            gl.uniform_1_i32(Some(location), s);
-                                            next_texture_slot += 1;
-                                            s
-                                        });
-                                    targets.push(slot as u32);
+                            let index = index_opt.unwrap_or_else(|| {
+                                let num_blocks = gl.get_program_parameter_i32(
+                                    program,
+                                    glow::ACTIVE_UNIFORM_BLOCKS,
+                                );
+                                let mut available_blocks = String::new();
+                                for i in 0..num_blocks {
+                                    let name = gl.get_active_uniform_block_name(program, i as u32);
+                                    available_blocks.push_str(&format!("'{name}', "));
                                 }
-                            }
-                            crate::ShaderBinding::Buffer => {
-                                if let Some(index) =
-                                    gl.get_shader_storage_block_index(program, glsl_name)
-                                {
-                                    let params = gl.get_program_resource_i32(
-                                        program,
-                                        glow::SHADER_STORAGE_BLOCK,
-                                        index,
-                                        &[glow::BUFFER_BINDING],
-                                    );
-                                    targets.push(params[0] as u32);
-                                }
-                            }
-                            crate::ShaderBinding::TextureArray { .. }
-                            | crate::ShaderBinding::BufferArray { .. }
-                            | crate::ShaderBinding::AccelerationStructure
-                            | crate::ShaderBinding::AccelerationStructureArray { .. } => {
-                                unimplemented!()
-                            }
-                            crate::ShaderBinding::Plain { size } => {
-                                // Naga reflection name first, then the WGSL struct type name.
-                                let mut index_opt = gl.get_uniform_block_index(program, glsl_name);
-                                if index_opt.is_none() {
-                                    if let Some(ref type_name) = sf.shader.module.types[var.ty].name
-                                    {
-                                        index_opt = gl.get_uniform_block_index(program, type_name);
-                                    }
-                                }
-
-                                let index = index_opt.unwrap_or_else(|| {
-                                    let num_blocks = gl.get_program_parameter_i32(
-                                        program,
-                                        glow::ACTIVE_UNIFORM_BLOCKS,
-                                    );
-                                    let mut available_blocks = String::new();
-                                    for i in 0..num_blocks {
-                                        let name =
-                                            gl.get_active_uniform_block_name(program, i as u32);
-                                        available_blocks.push_str(&format!("'{name}', "));
-                                    }
-                                    panic!(
-                                        "Uniform block for '{}' (WGSL type {:?}) not found. \
+                                panic!(
+                                    "Uniform block for '{}' (WGSL type {:?}) not found. \
                                          Available blocks: [{}]. \
                                          Name the uniform struct in WGSL so Naga can reflect it.",
-                                        glsl_name,
-                                        sf.shader.module.types[var.ty].name,
-                                        available_blocks
-                                    );
-                                });
-
-                                let expected_size = gl.get_active_uniform_block_parameter_i32(
-                                    program,
-                                    index,
-                                    glow::UNIFORM_BLOCK_DATA_SIZE,
-                                ) as u32;
-                                let rounded_up_size = super::round_up_uniform_size(size);
-                                assert!(
-                                    expected_size <= rounded_up_size,
-                                    "Shader expects block[{}] size {}, but data has size of {} (rounded up to {})",
-                                    index,
-                                    expected_size,
-                                    size,
-                                    rounded_up_size,
+                                    glsl_name, type_name, available_blocks
                                 );
-                                let slot = if force_uniform_block_assignment {
-                                    gl.uniform_block_binding(program, index, index);
-                                    index
-                                } else {
-                                    gl.get_active_uniform_block_parameter_i32(
-                                        program,
-                                        index,
-                                        glow::UNIFORM_BLOCK_BINDING,
-                                    ) as u32
-                                };
-                                targets.push(slot);
-                            }
+                            });
+
+                            let expected_size = gl.get_active_uniform_block_parameter_i32(
+                                program,
+                                index,
+                                glow::UNIFORM_BLOCK_DATA_SIZE,
+                            ) as u32;
+                            let rounded_up_size = super::round_up_uniform_size(size);
+                            assert!(
+                                expected_size <= rounded_up_size,
+                                "Shader expects block[{}] size {}, but data has size of {} (rounded up to {})",
+                                index,
+                                expected_size,
+                                size,
+                                rounded_up_size,
+                            );
+                            gl.uniform_block_binding(program, index, index);
+                            targets.push(index);
                         }
                     }
                 }
+                gl.use_program(None);
+            });
 
-                for (shader, _) in baked_shaders {
-                    gl.delete_shader(shader);
-                }
-            }
-            gl.use_program(None);
-
-            super::PipelineInner {
+            let mut inner = super::PipelineInner {
                 program,
                 group_mappings,
                 vertex_attribute_infos: attributes.into_boxed_slice(),
                 color_targets: Box::new([]),
-            }
+            };
+            let finish = if defer {
+                Some(finish)
+            } else {
+                finish(&gl, &mut inner);
+                None
+            };
+            (inner, finish)
         }
     }
 
@@ -373,13 +438,14 @@ impl crate::traits::ShaderDevice for super::Context {
     fn create_compute_pipeline(&self, desc: crate::ComputePipelineDesc) -> super::ComputePipeline {
         let wg_size = desc.compute.shader.module.entry_points[desc.compute.entry_point_index()]
             .workgroup_size;
-        let inner = unsafe {
+        let (inner, _) = unsafe {
             self.create_pipeline(
                 &[desc.compute],
                 desc.data_layouts,
                 &[],
                 desc.name,
                 glsl::WriterFlags::empty(),
+                false,
             )
         };
         super::ComputePipeline { inner, wg_size }
@@ -399,6 +465,20 @@ impl crate::traits::ShaderDevice for super::Context {
     }
 
     fn create_render_pipeline(&self, desc: crate::RenderPipelineDesc) -> super::RenderPipeline {
+        self.build_render_pipeline(desc, false)
+    }
+
+    fn destroy_render_pipeline(&self, pipeline: &mut super::RenderPipeline) {
+        unsafe { self.destroy_pipeline(&mut pipeline.inner) }
+    }
+}
+
+impl super::Context {
+    fn build_render_pipeline(
+        &self,
+        desc: crate::RenderPipelineDesc,
+        defer: bool,
+    ) -> super::RenderPipeline {
         let extra_flags = if desc.primitive.topology == crate::PrimitiveTopology::PointList {
             glsl::WriterFlags::FORCE_POINT_SIZE
         } else {
@@ -410,13 +490,14 @@ impl crate::traits::ShaderDevice for super::Context {
             None => vec![desc.vertex],
         };
 
-        let mut inner = unsafe {
+        let (mut inner, finish) = unsafe {
             self.create_pipeline(
                 &shaders,
                 desc.data_layouts,
                 desc.vertex_fetches,
                 desc.name,
                 extra_flags,
+                defer,
             )
         };
 
@@ -435,12 +516,7 @@ impl crate::traits::ShaderDevice for super::Context {
         super::RenderPipeline {
             inner,
             topology: desc.primitive.topology,
-        }
-    }
-
-    fn destroy_render_pipeline(&self, pipeline: &mut super::RenderPipeline) {
-        unsafe {
-            self.destroy_pipeline(&mut pipeline.inner);
+            finish,
         }
     }
 }

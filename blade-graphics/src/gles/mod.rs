@@ -147,6 +147,7 @@ impl crate::traits::ComputePipelineBase for ComputePipeline {
 pub struct RenderPipeline {
     inner: PipelineInner,
     topology: crate::PrimitiveTopology,
+    finish: Option<pipeline::PipelineBindings>,
 }
 
 #[derive(Debug)]

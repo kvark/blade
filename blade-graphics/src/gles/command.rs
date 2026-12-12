@@ -350,6 +350,7 @@ impl super::PassEncoder<'_, super::RenderPipeline> {
         &'b mut self,
         pipeline: &'b super::RenderPipeline,
     ) -> super::PipelineEncoder<'b> {
+        assert!(pipeline.finish.is_none(), "Render pipeline is still linking");
         self.commands
             .push(super::Command::SetProgram(pipeline.inner.program));
 
