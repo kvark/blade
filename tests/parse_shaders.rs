@@ -3,10 +3,9 @@ use std::{collections::HashMap, fs, path::Path, path::PathBuf};
 
 #[test]
 fn full_subgroups_shader() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     validate_shader(
-        &root.join("tests/shaders/full_subgroups.wgsl"),
-        root,
+        Path::new("tests/shaders/full_subgroups.wgsl"),
+        Path::new("."),
         &HashMap::new(),
     );
 }
@@ -110,10 +109,9 @@ fn parse_wgsl() {
         Expansion::Size(blade_render::MAX_JOINTS_PER_DRAW as u32),
     );
 
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut directories = vec![root.join("blade-render").join("code")];
+    let mut directories = vec![PathBuf::from("blade-render/code")];
 
-    for sub_entry in root.join("examples").read_dir().unwrap() {
+    for sub_entry in Path::new("examples").read_dir().unwrap() {
         match sub_entry {
             Ok(entry) => directories.push(entry.path()),
             Err(e) => println!("Skipping non-example: {:?}", e),
@@ -132,10 +130,9 @@ fn parse_wgsl() {
 /// shader-storage buffers.
 #[test]
 fn raster_exports_to_webgl2() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let shader_dir = root.join("blade-render").join("code");
+    let shader_dir = Path::new("blade-render/code");
     let shader_raw = fs::read(shader_dir.join("raster.wgsl")).unwrap();
-    let cooker = blade_asset::Cooker::new(&shader_dir, Default::default());
+    let cooker = blade_asset::Cooker::new(shader_dir, Default::default());
     let mut expansions = HashMap::new();
     expansions.insert(
         "MAX_LOCAL_LIGHTS".to_string(),

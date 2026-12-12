@@ -2,6 +2,7 @@ Changelog for *Blade* project
 
 ## (TBD)
 
+- examples: `examples-ios/runner.sh` runs `cargo run` and `cargo test` builds for `aarch64-apple-ios` on a connected iPhone or iPad, signed by the developer's team through Xcode
 - graphics: Vulkan compute-only contexts no longer require `VK_KHR_dynamic_rendering` or `VK_EXT_debug_utils`, so Vulkan 1.1 drivers such as Adreno 6xx (e.g. Snapdragon 888 / Adreno 660) initialize; render passes and render pipelines panic without dynamic rendering, presentation and XR contexts still require it, and object names and command labels are skipped without debug utils
 - graphics: Vulkan surfaces in the default linear color space fall back to `Rgba8UnormSrgb` when the surface offers no BGRA format, as on Android
 - examples: `examples-android/bunnymark`, the bunnymark example on an Android phone or tablet, releasing bunnies under each finger on the touchscreen

@@ -16,7 +16,9 @@ mod ray_query_example;
 mod snapshot;
 
 /// Directory with the renderer shaders, needed by the asset hub.
-const SHADER_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/blade-render/code");
+// Paths are relative to the package root, where Cargo runs the tests. A device
+// runner starts them in a copy of the files they read instead.
+const SHADER_DIR: &str = "blade-render/code";
 
 // --- Sky snapshot test structs ---
 
@@ -1432,8 +1434,7 @@ impl PbrHarness {
             .collect::<Vec<_>>();
         #[cfg(any(gles, target_arch = "wasm32"))]
         let workers = Vec::new();
-        let cache_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
+        let cache_path = std::path::Path::new("target")
             .join("test-assets")
             .join(cache_name);
         let asset_hub = blade_render::AssetHub::new(&cache_path, &choir, &context);
@@ -1619,10 +1620,7 @@ fn snapshot_animated_skin() {
     let context = std::sync::Arc::clone(&harness.context);
     let target = snapshot::OffscreenTarget::new(&context, size, format);
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("assets")
-        .join("animated_skin.glb");
+    let path = std::path::Path::new("tests/assets/animated_skin.glb");
     let (model, task) = harness.asset_hub.models.load(
         path,
         blade_render::model::Meta {
@@ -2273,7 +2271,7 @@ fn animated_blas_memory_stays_bounded() {
             ));
     // Keep a skinned object on the vertex-skinning/BLAS-refit path as well.
     let (skinned_model, task) = harness.asset_hub.models.load(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/assets/animated_skin.glb"),
+        std::path::Path::new("tests/assets/animated_skin.glb"),
         blade_render::model::Meta {
             generate_tangents: false,
             front_face: blade_render::model::FrontFace::CounterClockwise,
@@ -2286,8 +2284,7 @@ fn animated_blas_memory_stays_bounded() {
     }
     let rigid_model = if profile_vehicle {
         let (model, task) = harness.asset_hub.models.load(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("examples/vehicle/data/wheelRacing.glb"),
+            std::path::Path::new("examples/vehicle/data/wheelRacing.glb"),
             blade_render::model::Meta {
                 generate_tangents: false,
                 front_face: blade_render::model::FrontFace::CounterClockwise,
@@ -3024,13 +3021,9 @@ fn gltf_material_test() {
     let harness = PbrHarness::new(context, "gltf-material", false);
     let context = std::sync::Arc::clone(&harness.context);
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("examples")
-        .join("scene")
-        .join("data")
-        .join("monkey.gltf");
+    let path = std::path::Path::new("examples/scene/data/monkey.gltf");
     let (handle, task) = harness.asset_hub.models.load(
-        &path,
+        path,
         blade_render::model::Meta {
             generate_tangents: true,
             front_face: blade_render::model::FrontFace::CounterClockwise,
