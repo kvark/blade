@@ -3,6 +3,20 @@
 mod example;
 
 use blade_graphics as gpu;
+use std::collections::HashMap;
+
+/// Simulated time per frame.
+const STEP: f32 = 0.01;
+/// Bunnies released by a touch, and then every `SPAWN_INTERVAL` while held.
+const SPAWN_BURST: usize = 32;
+const SPAWN_INTERVAL: f32 = 0.05;
+
+/// A finger on the screen: where it is, in pixels from the bottom left, and
+/// how long until it releases more bunnies.
+struct Finger {
+    position: [f32; 2],
+    cooldown: f32,
+}
 
 fn make_surface_config(size: winit::dpi::PhysicalSize<u32>) -> gpu::SurfaceConfig {
     log::info!("Window size: {:?}", size);
@@ -25,6 +39,7 @@ struct App {
     surface: Option<gpu::Surface>,
     context: Option<gpu::Context>,
     window: Option<winit::window::Window>,
+    fingers: HashMap<u64, Finger>,
     #[cfg(not(target_arch = "wasm32"))]
     last_snapshot: std::time::Instant,
     frame_count: u32,
@@ -138,6 +153,30 @@ impl winit::application::ApplicationHandler for App {
                 }
                 _ => {}
             },
+            winit::event::WindowEvent::Touch(touch) => {
+                // Touches count from the top; bunnies from the bottom.
+                let height = example.screen_size().height as f32;
+                let position = [touch.location.x as f32, height - touch.location.y as f32];
+                match touch.phase {
+                    winit::event::TouchPhase::Started => {
+                        self.fingers.insert(
+                            touch.id,
+                            Finger {
+                                position,
+                                cooldown: 0.0,
+                            },
+                        );
+                    }
+                    winit::event::TouchPhase::Moved => {
+                        if let Some(finger) = self.fingers.get_mut(&touch.id) {
+                            finger.position = position;
+                        }
+                    }
+                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
+                        self.fingers.remove(&touch.id);
+                    }
+                }
+            }
             winit::event::WindowEvent::CloseRequested => {
                 event_loop.exit();
             }
@@ -168,7 +207,14 @@ impl winit::application::ApplicationHandler for App {
                 let command_encoder = self.command_encoder.as_mut().unwrap();
                 let frame = surface.acquire_frame();
 
-                example.step(0.01);
+                for finger in self.fingers.values_mut() {
+                    finger.cooldown -= STEP;
+                    if finger.cooldown <= 0.0 {
+                        example.spawn(finger.position, SPAWN_BURST);
+                        finger.cooldown += SPAWN_INTERVAL;
+                    }
+                }
+                example.step(STEP);
 
                 command_encoder.start();
                 command_encoder.init_texture(frame.texture());
@@ -197,6 +243,7 @@ fn main() {
         surface: None,
         context: None,
         window: None,
+        fingers: HashMap::new(),
         #[cfg(not(target_arch = "wasm32"))]
         last_snapshot: std::time::Instant::now(),
         frame_count: 0,

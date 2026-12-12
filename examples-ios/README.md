@@ -23,6 +23,7 @@ Run an example:
 ```bash
 cargo run --target aarch64-apple-ios --example bunnymark
 ```
+Touch the screen to release bunnies under each finger.
 
 Run the GPU tests, one at a time as on desktop:
 ```bash
