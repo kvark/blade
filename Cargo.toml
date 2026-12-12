@@ -14,6 +14,7 @@ members = [
     "examples-android/xr",
     "examples-android/passthrough",
     "examples-android/asteroids",
+    "examples-android/bunnymark",
 ]
 exclude = []
 

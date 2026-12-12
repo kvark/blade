@@ -60,3 +60,25 @@ cargo apk build --manifest-path examples-android/passthrough/Cargo.toml --releas
 The depth of the environment needs the `com.oculus.permission.USE_SCENE`
 permission, which `pm grant` gives it above; without it, the HUD shows a dark
 red window instead of the depth.
+
+### Bunnymark on a phone or tablet (Android)
+
+`examples-android/bunnymark` runs the desktop `bunnymark` example on an
+ordinary Android device, driven by touch: touching the screen releases
+bunnies under the finger, and holding it keeps them coming, for every finger
+on the screen. The bunny count and frame time go to logcat. It needs neither
+OpenXR nor a headset, but it needs `VK_KHR_dynamic_rendering`, which Vulkan
+1.1 drivers such as those of Adreno 6xx phones lack; there it logs the error
+and exits.
+
+Prerequisites are those above, minus the headset. Build, install and start;
+`--release` needs the release keystore described above, and without it the
+debug APK is in `target/debug/apk`:
+```bash
+cargo apk build --manifest-path examples-android/bunnymark/Cargo.toml --release && adb shell am force-stop rust.bunnymark && adb install -r target/release/apk/bunnymark.apk && adb shell am start -n rust.bunnymark/android.app.NativeActivity
+```
+
+Logs:
+```bash
+adb logcat -v time --pid $(adb shell pidof rust.bunnymark) | grep -E "blade-bunnymark|RustStdoutStderr"
+```
