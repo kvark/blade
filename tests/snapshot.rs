@@ -23,13 +23,11 @@ const BLOCK: usize = 8;
 pub fn shader_source(name: &str) -> String {
     use blade_render::shader::Expansion;
 
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("blade-render")
-        .join("code");
+    let dir = Path::new("blade-render/code");
     let path = dir.join(name);
     let bytes =
         std::fs::read(&path).unwrap_or_else(|e| panic!("Unable to read '{}': {e}", path.display()));
-    let cooker = blade_asset::Cooker::new(&dir, Default::default());
+    let cooker = blade_asset::Cooker::new(dir, Default::default());
     let mut expansions = HashMap::new();
     expansions.insert(
         "MAX_LOCAL_LIGHTS".to_string(),

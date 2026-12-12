@@ -109,6 +109,30 @@ jobs:
       - name: Build the bunnymark APK
         run: cargo apk build --manifest-path examples-android/bunnymark/Cargo.toml
 
+  ios:
+    name: iOS build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-ios
+          rustup default stable
+
+      # `build` only checks iOS; this links, which is what a device needs.
+      - name: Link GPU tests and examples
+        run: |
+          cargo test --target aarch64-apple-ios --test gpu_examples --no-run
+          cargo build --target aarch64-apple-ios --examples
+
+      # The bundle `examples-ios/runner.sh` installs, short of signing it,
+      # which needs a developer's team.
+      - name: Bundle the bunnymark app
+        run: cargo run --target aarch64-apple-ios --example bunnymark
+        env:
+          BLADE_IOS_BUNDLE_ONLY: "1"
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest

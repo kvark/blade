@@ -80,7 +80,7 @@ impl Example {
                 },
             });
 
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(target_vendor = "apple"))]
             if self.export_image {
                 println!(
                     "msaa_texture_fd: {:?}",

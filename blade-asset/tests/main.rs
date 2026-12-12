@@ -1,6 +1,6 @@
 use std::{
     fmt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -36,16 +36,15 @@ impl blade_asset::Baker for Baker {
 fn test_asset() {
     let choir = choir::Choir::new();
     let _w1 = choir.add_worker("main");
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let am = blade_asset::AssetManager::<Baker>::new(
-        &root.join("cooked"),
+        Path::new("cooked"),
         &choir,
         Baker {
             allow_cooking: AtomicBool::new(true),
         },
     );
     let meta = 5;
-    let path = root.join("Cargo.toml");
+    let path = PathBuf::from("Cargo.toml");
     let (handle, task) = am.load(&path, meta);
     task.join();
     assert_eq!(am[handle], meta as usize);

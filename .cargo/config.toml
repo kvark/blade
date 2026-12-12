@@ -1,2 +1,11 @@
 [alias]
 run-wasm = "run --release --package run-wasm --"
+
+# Runs `cargo run` and `cargo test` builds on a connected device, see
+# `examples-ios/README.md`.
+[target.aarch64-apple-ios]
+runner = "examples-ios/runner.sh"
+
+[env]
+# What the examples and tests read at run time, for `examples-ios/runner.sh`.
+BLADE_IOS_RESOURCES = "Cargo.toml README.md examples tests blade-render/code"

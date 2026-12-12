@@ -53,6 +53,8 @@ struct PrivateInfo {
     enable_debug_groups: bool,
     enable_dispatch_type: bool,
     pipeline_statistics: bool,
+    /// Whether Metal wraps the device in API validation.
+    validation: bool,
 }
 
 pub struct Context {
@@ -642,6 +644,12 @@ impl Context {
                 enable_debug_groups: desc.capture,
                 enable_dispatch_type: true,
                 pipeline_statistics: desc.capture,
+                // Requested here, by an earlier context of this process, which
+                // left the variable set, or by the environment, as Xcode does.
+                validation: desc.validation
+                    || ["METAL_DEVICE_WRAPPER_TYPE", "MTL_DEBUG_LAYER"]
+                        .into_iter()
+                        .any(|name| std::env::var_os(name).is_some_and(|value| value != "0")),
             },
             device_information,
         })
@@ -683,8 +691,9 @@ impl Context {
             device_memory_fence: objc2::available!(macos = 15.0, ios = 18.0)
                 && device.supportsFamily(metal::MTLGPUFamily::Apple7),
             max_compute_shared_memory_size: device.maxThreadgroupMemoryLength() as u32,
-            // `threadExecutionWidth` is a property of a compiled pipeline, not the device.
-            subgroup_size: 0,
+            // `threadExecutionWidth` belongs to a compiled pipeline, but the
+            // GPUs that can require full SIMD-groups run them 32 wide.
+            subgroup_size: full_subgroups(device).map_or(0, |fs| fs.min_size),
             full_subgroups: full_subgroups(device),
             indirect_draw: true,
             binding_array: objc2::available!(macos = 13.0, ios = 16.0)
@@ -861,7 +870,17 @@ impl crate::traits::CommandDevice for Context {
         let start = time::Instant::now();
         loop {
             match sp.cmd_buf.status() {
-                metal::MTLCommandBufferStatus::Completed => return Ok(true),
+                metal::MTLCommandBufferStatus::Completed => {
+                    // The status reads `Completed` before the completed
+                    // handlers have run. Until they have, API validation
+                    // still tracks the resources the command buffer used,
+                    // and aborts if one is destroyed. The GPU work is over,
+                    // so this wait is short.
+                    if self.info.validation {
+                        sp.cmd_buf.waitUntilCompleted();
+                    }
+                    return Ok(true);
+                }
                 metal::MTLCommandBufferStatus::Error => return Err(crate::DeviceError::DeviceLost),
                 _ => {}
             }

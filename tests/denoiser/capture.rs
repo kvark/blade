@@ -60,9 +60,7 @@ fn compare_vehicle_denoising() {
         ),
     ] {
         let (model, task) = harness.asset_hub.models.load(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("examples/vehicle/data")
-                .join(file),
+            std::path::Path::new("examples/vehicle/data").join(file),
             blade_render::model::Meta {
                 generate_tangents: true,
                 front_face: blade_render::model::FrontFace::CounterClockwise,
@@ -95,9 +93,8 @@ fn compare_vehicle_denoising() {
         fov: None,
     };
     let base_transforms: Vec<_> = objects.iter().map(|object| object.transform).collect();
-    let mut directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/denoiser-diagnostic")
-        .join(format!("{width}x{height}"));
+    let mut directory =
+        std::path::Path::new("target/denoiser-diagnostic").join(format!("{width}x{height}"));
     if moving {
         directory = directory.join(if turning { "turning" } else { "moving" });
     }
