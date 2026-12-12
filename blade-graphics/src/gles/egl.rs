@@ -338,8 +338,12 @@ impl super::Context {
                 (function)(Some(egl_debug_proc), attributes.as_ptr());
             }
 
+            // Android's EGL may name ANGLE's platform too, but it draws on
+            // the native driver, and has no surfaceless platform for ANGLE.
             let angle_display = if let Some(egl1_5) = egl.upcast::<egl::EGL1_5>() {
-                if client_extensions.contains("EGL_ANGLE_platform_angle") {
+                if client_extensions.contains("EGL_ANGLE_platform_angle")
+                    && !cfg!(target_os = "android")
+                {
                     log::info!("Using Angle");
                     let display_attributes = [
                         EGL_PLATFORM_ANGLE_TYPE_ANGLE as egl::Attrib,
