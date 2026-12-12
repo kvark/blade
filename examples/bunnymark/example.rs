@@ -67,12 +67,13 @@ impl Example {
     ) -> Self {
         let global_layout = <Params as gpu::ShaderData>::layout();
         let local_layout = <SpriteData as gpu::ShaderData>::layout();
-        #[cfg(target_arch = "wasm32")]
+        // Web and Android have no checkout to read the shader from.
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let shader_source = include_str!("shader.wgsl");
-        #[cfg(not(target_arch = "wasm32"))]
-        let shader_source = std::fs::read_to_string("examples/bunnymark/shader.wgsl").unwrap();
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let shader_source = &std::fs::read_to_string("examples/bunnymark/shader.wgsl").unwrap();
         let shader = context.create_shader(gpu::ShaderDesc {
-            source: &shader_source,
+            source: shader_source,
             naga_module: None,
         });
 
@@ -221,14 +222,24 @@ impl Example {
     }
 
     pub fn increase(&mut self) {
-        use nanorand::Rng as _;
         let spawn_count = 64 + self.bunnies.len() / 2;
-        for _ in 0..spawn_count {
+        self.spawn([0.0, 0.5 * (self.screen_size.height as f32)], spawn_count);
+    }
+
+    pub fn bunny_count(&self) -> usize {
+        self.bunnies.len()
+    }
+
+    /// Add `count` bunnies at `position`, in pixels from the bottom left,
+    /// flying off sideways at random speeds.
+    pub fn spawn(&mut self, position: [f32; 2], count: usize) {
+        use nanorand::Rng as _;
+        for _ in 0..count {
             let speed = self.rng.generate_range(-MAX_VELOCITY..=MAX_VELOCITY) as f32;
             self.bunnies.push(Sprite {
                 data: SpriteData {
                     locals: Locals {
-                        position: [0.0, 0.5 * (self.screen_size.height as f32)],
+                        position,
                         velocity: [speed, 0.0],
                         color: self.rng.generate::<u32>(),
                         pad: 0,
@@ -237,7 +248,7 @@ impl Example {
                 vertex_buf: self.vertex_buf.into(),
             });
         }
-        println!("Population: {} bunnies", self.bunnies.len());
+        println!("Population: {} bunnies", self.bunny_count());
     }
 
     pub fn step(&mut self, delta: f32) {

@@ -1,0 +1,50 @@
+[package]
+name = "blade-android-bunnymark"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[dependencies]
+
+[target.'cfg(target_os = "android")'.dependencies]
+blade-graphics = { workspace = true }
+blade-macros = { workspace = true }
+bytemuck = { workspace = true }
+log = { workspace = true }
+nanorand = { version = "0.7", default-features = false, features = ["wyrand"] }
+winit = { workspace = true, features = ["android-native-activity"] }
+android_logger = "0.14"
+
+[lib]
+name = "bunnymark"
+path = "bunnymark.rs"
+crate-type = ["cdylib"]
+
+[package.metadata.android]
+package = "rust.bunnymark"
+build_targets = ["aarch64-linux-android"]
+label = "Blade Bunnymark"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 30
+
+[package.metadata.android.signing.release]
+path = "../keystore/debug.keystore"
+keystore_password = "android"
+key_alias = "androiddebugkey"
+key_password = "android"
+
+[package.metadata.android.application]
+label = "Blade Bunnymark"
+
+[package.metadata.android.application.activity]
+label = "Blade Bunnymark"
+exported = true
+theme = "@android:style/Theme.Black.NoTitleBar.Fullscreen"
+config_changes = "density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|uiMode"
+launch_mode = "singleTask"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
