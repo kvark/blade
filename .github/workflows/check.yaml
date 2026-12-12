@@ -68,6 +68,47 @@ jobs:
         env:
           RUSTFLAGS: "--cfg gles"
 
+  android:
+    name: Android build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
+
+      # The runner image ships the NDK and SDK. `build` only checks Android;
+      # this links, which is what a device or an APK needs.
+      - name: Configure the NDK toolchain
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android29-clang"
+            echo "CC_aarch64_linux_android=$bin/aarch64-linux-android29-clang"
+            echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android29-clang++"
+            echo "AR_aarch64_linux_android=$bin/llvm-ar"
+            echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME"
+          } >> "$GITHUB_ENV"
+
+      # GPU tests to push to a device. Building them with the bunnymark
+      # crate gives winit an Android activity backend.
+      - name: Link GPU tests
+        run: cargo test --target aarch64-linux-android -p blade -p blade-android-bunnymark --test gpu_examples --no-run
+
+      - name: Install cargo-apk
+        run: cargo install cargo-apk --locked
+
+      # cargo-apk compiles against the platform of `target_sdk_version`.
+      - name: Install Android platform
+        run: echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" > /dev/null
+
+      # A debug build, signed with a debug key cargo-apk generates: release
+      # builds need the keystore each developer keeps in examples-android.
+      - name: Build the bunnymark APK
+        run: cargo apk build --manifest-path examples-android/bunnymark/Cargo.toml
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
