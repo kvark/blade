@@ -140,6 +140,12 @@ struct PathRadiance {
     emissive: vec3<f32>,
 }
 
+// WGSL lets the compiler assume there are no NaNs or infinities, and Metal's
+// fast math folds `x == x` to true. The exponent bits are all ones for both.
+fn is_finite3(v: vec3<f32>) -> bool {
+    return all((bitcast<vec3<u32>>(v) & vec3<u32>(0x7f800000u)) != vec3<u32>(0x7f800000u));
+}
+
 fn zero_path_radiance() -> PathRadiance {
     return PathRadiance(
         vec3<f32>(0.0),
@@ -270,10 +276,10 @@ fn trace_path(start_dir: vec3<f32>, rng: ptr<function, RandomState>) -> PathRadi
 
     // A single bad path would poison the accumulator forever.
     radiance.total = primary_albedo * radiance.diffuse + radiance.specular + radiance.emissive;
-    let is_finite = all(radiance.total == radiance.total)
-        && all(radiance.diffuse == radiance.diffuse)
-        && all(radiance.specular == radiance.specular)
-        && all(radiance.emissive == radiance.emissive);
+    let is_finite = is_finite3(radiance.total)
+        && is_finite3(radiance.diffuse)
+        && is_finite3(radiance.specular)
+        && is_finite3(radiance.emissive);
     if (!is_finite) {
         return zero_path_radiance();
     }

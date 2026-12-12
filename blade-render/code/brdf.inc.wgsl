@@ -55,11 +55,18 @@ fn specular_sampling_ratio(mat: Material) -> f32 {
     return clamp(specular / max(diffuse + specular, 1.0e-5), 0.1, 0.9);
 }
 
+// The cosine of two unit vectors can land past 1 by a rounding error, and
+// `pow` of a negative base is undefined: Metal's fast math returns NaN.
+fn schlick_weight(cos_theta: f32) -> f32 {
+    let m = clamp(1.0 - cos_theta, 0.0, 1.0);
+    let m2 = m * m;
+    return m2 * m2 * m;
+}
 fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
-    return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
+    return f0 + (vec3<f32>(1.0) - f0) * schlick_weight(cos_theta);
 }
 fn fresnel_schlick_scalar(cos_theta: f32, f0: f32) -> f32 {
-    return f0 + (1.0 - f0) * pow(1.0 - cos_theta, 5.0);
+    return f0 + (1.0 - f0) * schlick_weight(cos_theta);
 }
 
 // Trowbridge-Reitz (GGX) normal distribution.
