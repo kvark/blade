@@ -35,7 +35,8 @@ mod cooperative_matrix2;
 
 struct Instance {
     core: ash::Instance,
-    _debug_utils: ash::ext::debug_utils::Instance,
+    /// Absent when the loader lacks `VK_EXT_debug_utils`.
+    debug_utils: Option<ash::ext::debug_utils::Instance>,
     get_physical_device_properties2: khr::get_physical_device_properties2::Instance,
     cooperative_matrix: khr::cooperative_matrix::Instance,
     cooperative_matrix2: Option<cooperative_matrix2::Query>,
@@ -166,9 +167,11 @@ struct Device {
     device_information: crate::DeviceInformation,
     driver_id: vk::DriverId,
     swapchain: Option<khr::swapchain::Device>,
-    debug_utils: ash::ext::debug_utils::Device,
+    /// Absent when the loader lacks `VK_EXT_debug_utils`.
+    debug_utils: Option<ash::ext::debug_utils::Device>,
     timeline_semaphore: khr::timeline_semaphore::Device,
-    dynamic_rendering: khr::dynamic_rendering::Device,
+    /// Absent without `VK_KHR_dynamic_rendering`; only render passes use it.
+    dynamic_rendering: Option<khr::dynamic_rendering::Device>,
     ray_tracing: Option<RayTracingDevice>,
     buffer_device_address: bool,
     max_inline_uniform_block_size: u32,

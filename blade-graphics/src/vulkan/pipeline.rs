@@ -557,6 +557,10 @@ impl crate::traits::ShaderDevice for super::Context {
     }
 
     fn create_render_pipeline(&self, desc: crate::RenderPipelineDesc) -> super::RenderPipeline {
+        assert!(
+            self.device.dynamic_rendering.is_some(),
+            "render pipelines require VK_KHR_dynamic_rendering"
+        );
         let mut group_infos = desc
             .data_layouts
             .iter()

@@ -102,7 +102,6 @@ mod layer {
 const REQUIRED_DEVICE_EXTENSIONS: &[&ffi::CStr] = &[
     vk::KHR_TIMELINE_SEMAPHORE_NAME,
     vk::KHR_DESCRIPTOR_UPDATE_TEMPLATE_NAME,
-    vk::KHR_DYNAMIC_RENDERING_NAME,
 ];
 
 fn is_promoted_instance_extension(name: &ffi::CStr, api_version: u32) -> bool {
@@ -145,6 +144,10 @@ struct AdapterCapabilities {
     pipeline_executable_properties: bool,
     full_screen_exclusive: bool,
     incremental_present: bool,
+    /// `VK_KHR_dynamic_rendering`, which render passes and render pipelines
+    /// need. Compute-only contexts work without it (e.g. Adreno 6xx drivers
+    /// that stop at Vulkan 1.1).
+    dynamic_rendering: bool,
     external_memory: bool,
     external_memory_host: bool,
     /// `VkPhysicalDeviceExternalMemoryHostPropertiesEXT::minImportedHostPointerAlignment`.
@@ -592,8 +595,13 @@ fn inspect_adapter(
         return Err("timeline semaphore feature is not supported".to_string());
     }
 
-    if dynamic_rendering_features.dynamic_rendering == 0 {
-        return Err("dynamic rendering feature is not supported".to_string());
+    let dynamic_rendering = supported_extensions.contains(&vk::KHR_DYNAMIC_RENDERING_NAME)
+        && dynamic_rendering_features.dynamic_rendering != 0;
+    if !dynamic_rendering {
+        if desc.presentation || desc.xr.is_some() {
+            return Err("dynamic rendering feature is not supported".to_string());
+        }
+        log::info!("No dynamic rendering: render passes are unavailable");
     }
 
     let external_memory = supported_extensions.contains(&vk::KHR_EXTERNAL_MEMORY_NAME);
@@ -867,6 +875,7 @@ fn inspect_adapter(
         ray_tracing,
         buffer_device_address,
         max_inline_uniform_block_size,
+        dynamic_rendering,
         max_plain_data_bindings: {
             let uniform_buffers = properties
                 .limits
@@ -988,14 +997,19 @@ impl super::VulkanInstance {
             .iter()
             .map(|ext_prop| unsafe { ffi::CStr::from_ptr(ext_prop.extension_name.as_ptr()) })
             .collect::<Vec<_>>();
+        let debug_utils = supported_instance_extensions.contains(&vk::EXT_DEBUG_UTILS_NAME);
 
         let core_instance = {
             let mut create_flags = vk::InstanceCreateFlags::empty();
 
-            let mut instance_extensions = vec![
-                vk::EXT_DEBUG_UTILS_NAME,
-                vk::KHR_GET_PHYSICAL_DEVICE_PROPERTIES2_NAME,
-            ];
+            let mut instance_extensions = vec![vk::KHR_GET_PHYSICAL_DEVICE_PROPERTIES2_NAME];
+            // Object names and command labels only; some Android loaders
+            // (e.g. Adreno 6xx on Vulkan 1.1) do not expose it.
+            if debug_utils {
+                instance_extensions.push(vk::EXT_DEBUG_UTILS_NAME);
+            } else {
+                log::info!("No debug utils: object names and labels are skipped");
+            }
             if desc.presentation {
                 instance_extensions.push(vk::KHR_SURFACE_NAME);
                 instance_extensions.push(vk::KHR_GET_SURFACE_CAPABILITIES2_NAME);
@@ -1079,7 +1093,8 @@ impl super::VulkanInstance {
 
         let instance =
             super::Instance {
-                _debug_utils: ext::debug_utils::Instance::new(&entry, &core_instance),
+                debug_utils: debug_utils
+                    .then(|| ext::debug_utils::Instance::new(&entry, &core_instance)),
                 get_physical_device_properties2:
                     khr::get_physical_device_properties2::Instance::new(&entry, &core_instance),
                 cooperative_matrix: khr::cooperative_matrix::Instance::new(&entry, &core_instance),
@@ -1279,6 +1294,9 @@ impl super::Context {
             if capabilities.max_inline_uniform_block_size > 0 {
                 device_extensions.push(vk::EXT_INLINE_UNIFORM_BLOCK_NAME);
             }
+            if capabilities.dynamic_rendering {
+                device_extensions.push(vk::KHR_DYNAMIC_RENDERING_NAME);
+            }
             if desc.presentation {
                 device_extensions.push(vk::KHR_SWAPCHAIN_NAME);
                 if capabilities.incremental_present {
@@ -1399,8 +1417,10 @@ impl super::Context {
             let mut device_create_info = vk::DeviceCreateInfo::default()
                 .queue_create_infos(&family_infos)
                 .enabled_extension_names(&str_pointers)
-                .push_next(&mut khr_timeline_semaphore)
-                .push_next(&mut khr_dynamic_rendering);
+                .push_next(&mut khr_timeline_semaphore);
+            if capabilities.dynamic_rendering {
+                device_create_info = device_create_info.push_next(&mut khr_dynamic_rendering);
+            }
             let mut subgroup_control_features;
             if capabilities.full_subgroups.is_some() {
                 subgroup_control_features =
@@ -1630,9 +1650,14 @@ impl super::Context {
             } else {
                 None
             },
-            debug_utils: ext::debug_utils::Device::new(&instance.core, &device_core),
+            debug_utils: instance
+                .debug_utils
+                .is_some()
+                .then(|| ext::debug_utils::Device::new(&instance.core, &device_core)),
             timeline_semaphore: khr::timeline_semaphore::Device::new(&instance.core, &device_core),
-            dynamic_rendering: khr::dynamic_rendering::Device::new(&instance.core, &device_core),
+            dynamic_rendering: capabilities
+                .dynamic_rendering
+                .then(|| khr::dynamic_rendering::Device::new(&instance.core, &device_core)),
             ray_tracing: capabilities
                 .ray_tracing
                 .as_ref()
@@ -1935,15 +1960,14 @@ impl super::Context {
     }
 
     pub(super) fn set_object_name<T: vk::Handle>(&self, object: T, name: &str) {
+        let Some(ref debug_utils) = self.device.debug_utils else {
+            return;
+        };
         let name_cstr = ffi::CString::new(name).unwrap();
         let name_info = vk::DebugUtilsObjectNameInfoEXT::default()
             .object_handle(object)
             .object_name(&name_cstr);
-        let _ = unsafe {
-            self.device
-                .debug_utils
-                .set_debug_utils_object_name(&name_info)
-        };
+        let _ = unsafe { debug_utils.set_debug_utils_object_name(&name_info) };
     }
 
     pub fn capabilities(&self) -> crate::Capabilities {

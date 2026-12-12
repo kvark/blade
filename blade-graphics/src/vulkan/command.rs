@@ -318,9 +318,11 @@ fn map_render_target(rt: &crate::RenderTarget) -> vk::RenderingAttachmentInfo<'s
 }
 
 fn end_pass(device: &super::Device, cmd_buf: vk::CommandBuffer) {
-    if device.command_scope.is_some() {
+    if device.command_scope.is_some()
+        && let Some(ref debug_utils) = device.debug_utils
+    {
         unsafe {
-            device.debug_utils.cmd_end_debug_utils_label(cmd_buf);
+            debug_utils.cmd_end_debug_utils_label(cmd_buf);
         }
     }
 }
@@ -376,12 +378,14 @@ impl super::CommandEncoder {
         self.add_marker(label);
         self.add_timestamp(label, Self::timestamp_stage(boundary));
 
-        if let Some(_) = self.device.command_scope {
+        if self.device.command_scope.is_some()
+            && let Some(ref debug_utils) = self.device.debug_utils
+        {
             self.temp_label.clear();
             self.temp_label.extend_from_slice(label.as_bytes());
             self.temp_label.push(0);
             unsafe {
-                self.device.debug_utils.cmd_begin_debug_utils_label(
+                debug_utils.cmd_begin_debug_utils_label(
                     self.buffers[0].raw,
                     &vk::DebugUtilsLabelEXT {
                         p_label_name: self.temp_label.as_ptr() as *const _,
@@ -674,6 +678,8 @@ impl super::CommandEncoder {
                 .cmd_set_scissor(cmd_buf.raw, 0, &[render_area]);
             self.device
                 .dynamic_rendering
+                .as_ref()
+                .expect("render passes require VK_KHR_dynamic_rendering")
                 .cmd_begin_rendering(cmd_buf.raw, &rendering_info);
         };
 
@@ -1201,6 +1207,8 @@ impl Drop for super::RenderCommandEncoder<'_> {
         unsafe {
             self.device
                 .dynamic_rendering
+                .as_ref()
+                .unwrap()
                 .cmd_end_rendering(self.cmd_buf.raw)
         };
         end_pass(self.device, self.cmd_buf.raw);
