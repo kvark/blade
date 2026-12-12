@@ -4,6 +4,7 @@ Changelog for *Blade* project
 
 - examples: `examples-ios/runner.sh` runs `cargo run` and `cargo test` builds for `aarch64-apple-ios` on a connected iPhone or iPad, signed by the developer's team through Xcode; the bunnymark example releases bunnies under each finger on a touchscreen
 - graphics: under Metal API validation (`ContextDesc::validation`, or `METAL_DEVICE_WRAPPER_TYPE` or `MTL_DEBUG_LAYER` in the environment), `wait_for` returns once the command buffer's completed handlers have run, not only once its status reads completed, so destroying the resources it used right after no longer aborts the process
+- graphics: Metal reports `Capabilities::subgroup_size` as 32 where it reports `full_subgroups`, on Apple7 GPUs and later, instead of zero
 - render: path tracing drops non-finite paths even under Metal's fast math, which folded the check away and let one NaN poison a pixel of the accumulator on iOS; Fresnel no longer raises a negative base to a power
 - graphics: Vulkan compute-only contexts no longer require `VK_KHR_dynamic_rendering` or `VK_EXT_debug_utils`, so Vulkan 1.1 drivers such as Adreno 6xx (e.g. Snapdragon 888 / Adreno 660) initialize; render passes and render pipelines panic without dynamic rendering, presentation and XR contexts still require it, and object names and command labels are skipped without debug utils
 - graphics: Vulkan surfaces in the default linear color space fall back to `Rgba8UnormSrgb` when the surface offers no BGRA format, as on Android

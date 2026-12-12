@@ -366,6 +366,7 @@ pub struct Capabilities {
     /// Default subgroup width, or zero if this backend does not report one.
     ///
     /// On Vulkan this is `VkPhysicalDeviceSubgroupProperties::subgroupSize`.
+    /// On Metal it is 32 where `full_subgroups` is reported, and zero elsewhere.
     /// Unless a compute pipeline requests `full_subgroup_size`, its shader
     /// may run at another width.
     pub subgroup_size: u32,
