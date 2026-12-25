@@ -534,6 +534,7 @@ impl<B: Baker> AssetManager<B> {
 
         let file_name = Path::new(source_path.file_name().unwrap());
         let (version, _) = self.create_impl(slot, file_name, None).unwrap();
+        self.slots.publish(handle);
         Handle {
             inner: handle,
             version,
@@ -560,6 +561,7 @@ impl<B: Baker> AssetManager<B> {
         };
 
         let (version, _) = self.create_impl(slot, name, Some(data)).unwrap();
+        self.slots.publish(handle);
 
         let task = self.slots[handle].load_task.as_ref().unwrap();
         let out_handle = Handle {
@@ -603,32 +605,18 @@ impl<B: Baker> AssetManager<B> {
         exe_context: &choir::ExecutionContext,
     ) -> Handle<B::Output> {
         let value = self.baker.serve(cooked, exe_context);
-        let (handle, slot_ptr) = self.slots.alloc_default();
-        let slot = unsafe { &mut *slot_ptr };
-        assert_eq!(slot.version, 0);
-        *slot = Slot {
-            version: 1,
-            data: Some(value),
-            ..Slot::default()
-        };
-        Handle {
-            inner: handle,
-            version: slot.version,
-        }
+        self.insert(value)
     }
 
     /// Insert a pre-built asset directly, bypassing the cooking pipeline.
     ///
     /// Returns a handle that can be used to access the asset immediately.
     pub fn insert(&self, asset: B::Output) -> Handle<B::Output> {
-        let (handle, slot_ptr) = self.slots.alloc_default();
-        let slot = unsafe { &mut *slot_ptr };
-        assert_eq!(slot.version, 0);
-        *slot = Slot {
+        let handle = self.slots.alloc(Slot {
             version: 1,
             data: Some(asset),
             ..Slot::default()
-        };
+        });
         Handle {
             inner: handle,
             version: 1,
@@ -668,7 +656,8 @@ impl<B: Baker> AssetManager<B> {
 
     pub fn list_running_tasks(&self, list: &mut Vec<choir::RunningTask>) {
         self.slots.for_each(|_, slot| {
-            if let Some(ref task) = slot.load_task
+            // Only borrow the task: the running task may be writing the other fields.
+            if let Some(ref task) = *unsafe { &(*slot).load_task }
                 && !task.is_done()
             {
                 list.push(task.clone());

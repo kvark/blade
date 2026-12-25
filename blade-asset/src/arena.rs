@@ -47,6 +47,8 @@ const MAX_CHUNKS: usize = 30;
 struct FreeManager<T> {
     chunk_bases: Vec<*mut [T]>,
     free_list: Vec<Address>,
+    /// Slots from `alloc_default` that their owner is still filling.
+    pending: Vec<Address>,
 }
 
 // These are safe beacuse members aren't exposed
@@ -77,6 +79,7 @@ impl<T: Default> Arena<T> {
             freeman: Mutex::new(FreeManager {
                 chunk_bases: vec![Box::into_raw(dummy_data)],
                 free_list: Vec::new(),
+                pending: Vec::new(),
             }),
         }
     }
@@ -86,7 +89,13 @@ impl<T: Default> Arena<T> {
     }
 
     pub fn alloc(&self, value: T) -> Handle<T> {
-        let mut freeman = self.freeman.lock().unwrap();
+        Handle(
+            self.alloc_locked(&mut self.freeman.lock().unwrap(), value),
+            PhantomData,
+        )
+    }
+
+    fn alloc_locked(&self, freeman: &mut FreeManager<T>, value: T) -> Address {
         let (address, chunk_start) = match freeman.free_list.pop() {
             Some(address) => {
                 let chunk_start = self.chunks[address.chunk.get() as usize].load(Ordering::Acquire);
@@ -98,10 +107,11 @@ impl<T: Default> Arena<T> {
                     chunk: NonZeroU8::new(freeman.chunk_bases.len() as _).unwrap(),
                 };
                 let size = self.chunk_size(address.chunk);
-                let mut data = (0..size).map(|_| T::default()).collect::<Box<[T]>>();
-                let chunk_start: *mut T = data.first_mut().unwrap();
+                let data = (0..size).map(|_| T::default()).collect::<Box<[T]>>();
+                let chunk_base = Box::into_raw(data);
+                let chunk_start = chunk_base as *mut T;
                 self.chunks[address.chunk.get() as usize].store(chunk_start, Ordering::Release);
-                freeman.chunk_bases.push(Box::into_raw(data));
+                freeman.chunk_bases.push(chunk_base);
                 freeman
                     .free_list
                     .extend((1..size as u32).map(|index| Address { index, ..address }));
@@ -111,12 +121,24 @@ impl<T: Default> Arena<T> {
         unsafe {
             ptr::write(chunk_start.add(address.index as usize), value);
         }
-        Handle(address, PhantomData)
+        address
     }
 
+    /// Allocate a slot to be filled in place through the returned pointer.
+    ///
+    /// Iteration skips the slot until `publish` is called.
     pub fn alloc_default(&self) -> (Handle<T>, *mut T) {
-        let handle = self.alloc(T::default());
+        let mut freeman = self.freeman.lock().unwrap();
+        let address = self.alloc_locked(&mut freeman, T::default());
+        freeman.pending.push(address);
+        let handle = Handle(address, PhantomData);
         (handle, self.get_mut_ptr(handle))
+    }
+
+    /// Make a slot from `alloc_default` visible to iteration.
+    pub fn publish(&self, handle: Handle<T>) {
+        let mut freeman = self.freeman.lock().unwrap();
+        freeman.pending.retain(|address| *address != handle.0);
     }
 
     pub fn get_mut_ptr(&self, handle: Handle<T>) -> *mut T {
@@ -146,7 +168,9 @@ impl<T: Default> Arena<T> {
                     index: index as u32,
                     chunk,
                 };
-                if freeman.free_list.binary_search(&address).is_err() {
+                if freeman.free_list.binary_search(&address).is_err()
+                    && !freeman.pending.contains(&address)
+                {
                     //Note: accessing this is only safe if `get_mut_ptr` isn't called
                     // for example, during hot reloading.
                     fun(address, unsafe { first_ptr.add(index) });
@@ -155,8 +179,11 @@ impl<T: Default> Arena<T> {
         }
     }
 
-    pub fn for_each(&self, mut fun: impl FnMut(Handle<T>, &T)) {
-        self.for_internal(|address, ptr| fun(Handle(address, PhantomData), unsafe { &*ptr }))
+    /// Visit the published slots.
+    ///
+    /// This passes a pointer because parts of a slot may still be written by its owner.
+    pub fn for_each(&self, mut fun: impl FnMut(Handle<T>, *const T)) {
+        self.for_internal(|address, ptr| fun(Handle(address, PhantomData), ptr))
     }
 
     pub fn dealloc_each(&self, mut fun: impl FnMut(Handle<T>, T)) {
@@ -188,4 +215,22 @@ fn test_single_thread() {
     let arena = Arena::<usize>::new(1);
     let _ = arena.alloc(3);
     let _ = arena.alloc(4);
+}
+
+#[test]
+fn test_iteration_skips_unpublished() {
+    let arena = Arena::<usize>::new(1);
+    let list = || {
+        let mut values = Vec::new();
+        arena.for_each(|_, ptr| values.push(unsafe { *ptr }));
+        values
+    };
+    let _ = arena.alloc(3);
+    let (handle, ptr) = arena.alloc_default();
+    assert_eq!(list(), [3]);
+    unsafe { *ptr = 4 };
+    arena.publish(handle);
+    let mut values = list();
+    values.sort();
+    assert_eq!(values, [3, 4]);
 }
