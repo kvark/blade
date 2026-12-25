@@ -2,6 +2,7 @@ Changelog for *Blade* project
 
 ## (TBD)
 
+- asset: `AssetManager::list_running_tasks` no longer reads an asset that another thread is still inserting or loading
 - examples: `examples-ios/runner.sh` runs `cargo run` and `cargo test` builds for `aarch64-apple-ios` on a connected iPhone or iPad, signed by the developer's team through Xcode; the bunnymark example releases bunnies under each finger on a touchscreen
 - graphics: under Metal API validation (`ContextDesc::validation`, or `METAL_DEVICE_WRAPPER_TYPE` or `MTL_DEBUG_LAYER` in the environment), `wait_for` returns once the command buffer's completed handlers have run, not only once its status reads completed, so destroying the resources it used right after no longer aborts the process
 - graphics: Metal reports `Capabilities::subgroup_size` as 32 where it reports `full_subgroups`, on Apple7 GPUs and later, instead of zero
